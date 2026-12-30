@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="hi-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Playground</title>
+<style>
+  :root { --ink:#1d2b2a; --paper:#fff8e7; --wall:#24524e; --wall-d:#183c39; --floor:#d9c39a; --floor-d:#ceb688; --go:#1f7a4d; --stop:#b3372b; --alert:#f2b632; --mute:#5f6b63; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; grid-template:auto 1fr auto / minmax(0,1fr) 300px; grid-template-areas:"head head" "stage log" "counter log"; background:var(--wall-d); color:var(--ink); font:15px/1.45 ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace; }
+  header { grid-area:head; display:flex; flex-wrap:wrap; gap:4px 24px; align-items:baseline; padding:12px 20px; color:var(--paper); }
+  h1 { font-size:18px; margin:0; }
+  #counts { margin:0; } #offline { margin:0; color:var(--alert); }
+  #stage { grid-area:stage; position:relative; min-height:460px; overflow:hidden; background:linear-gradient(var(--wall) 0 84px,var(--wall-d) 84px 92px,transparent 92px), repeating-conic-gradient(var(--floor) 0 25%,var(--floor-d) 0 50%) 0 92px/64px 64px; }
+  #line { position:absolute; inset:auto 0 0; height:110px; background:#e8a92e55; border-top:4px dashed var(--alert); }
+  #line span { position:absolute; left:14px; top:6px; font-size:12px; font-weight:700; }
+  svg { display:block; shape-rendering:crispEdges; }
+  .prop { position:absolute; transform:translate(-50%,-100%); }
+  .agent { position:absolute; width:150px; transform:translate(-50%,-100%); display:flex; flex-direction:column; align-items:center; padding:0; border:0; background:none; color:inherit; font:inherit; transition:left 1.4s linear, top 1.4s linear; }
+  button.agent { cursor:pointer; }
+  .agent svg { width:48px; height:64px; }
+  .agent.sub svg { width:36px; height:48px; }
+  .bubble { max-width:150px; margin-bottom:5px; padding:4px 7px; background:var(--paper); border:2px solid var(--ink); font-size:11px; line-height:1.3; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
+  .waiting .bubble { background:var(--alert); font-weight:700; }
+  .tag { max-width:150px; padding:0 5px; background:var(--ink); color:var(--paper); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .legs2 { display:none; }
+  .walking .legs1 { animation:step .3s steps(1) infinite; } .walking .legs2 { display:block; animation:step .3s steps(1) -.15s infinite; }
+  .working:not(.walking) svg { animation:type .5s steps(2) infinite; }
+  .waiting:not(.walking) svg { animation:hop .8s ease-out infinite; }
+  @keyframes step { 0%{opacity:1} 50%{opacity:0} } @keyframes type { 50%{transform:translateY(2px)} } @keyframes hop { 30%{transform:translateY(-7px)} 60%{transform:none} }
+  #counter { grid-area:counter; position:sticky; bottom:0; z-index:9999; max-height:60vh; overflow:auto; min-height:190px; padding:16px 20px; background:var(--paper); border-top:6px solid var(--ink); }
+  #counter h2 { margin:0 0 8px; font-size:16px; } #counter p { margin:0 0 10px; }
+  pre { margin:0 0 12px; padding:10px; max-height:32vh; overflow:auto; background:var(--ink); color:var(--paper); font:13px/1.45 inherit; font-family:inherit; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .actions { display:flex; flex-wrap:wrap; gap:10px; }
+  .actions button { padding:10px 18px; border:2px solid var(--ink); color:#fff; font:inherit; font-weight:700; cursor:pointer; }
+  .yes { background:var(--go); } .no { background:var(--stop); } .actions button:disabled { opacity:.5; cursor:default; }
+  input[type=text] { flex:1 1 220px; min-width:0; padding:10px; border:2px solid var(--ink); background:#fff; color:inherit; font:inherit; }
+  fieldset { margin:0 0 12px; padding:8px 12px; border:2px solid var(--ink); } legend { font-weight:700; padding:0 6px; }
+  label { display:block; padding:5px 0; } label small { color:var(--mute); } fieldset input[type=text] { width:100%; margin-top:4px; }
+  :focus-visible { outline:3px solid #2f6fdb; outline-offset:2px; }
+  aside { grid-area:log; padding:14px 16px; overflow:auto; background:#efe3c6; border-left:6px solid var(--ink); }
+  aside h2 { margin:0 0 10px; font-size:15px; } aside ul { list-style:none; margin:0; padding:0; }
+  aside li { padding:10px 0; border-top:2px solid #cdbb90; font-size:13px; overflow-wrap:anywhere; } aside li.sub { padding-left:16px; }
+  aside li p { margin:3px 0 0; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; } .meta { color:var(--mute); }
+  @media (max-width:800px) { body { grid-template:auto auto auto 1fr / minmax(0,1fr); grid-template-areas:"head" "stage" "counter" "log"; } aside { border-left:0; border-top:6px solid var(--ink); } #counter { min-height:0; } }
+  @media (prefers-reduced-motion:reduce) { .agent { transition:none; } .agent, .agent * { animation:none !important; } }
+</style>
+</head>
+<body>
+<header><h1>Agent Playground</h1><p id="counts"></p><p id="offline" role="status"></p></header>
+<main id="stage"><div id="line"><span>PERMISSION LINE</span></div></main>
+<section id="counter" aria-live="polite"></section>
+<aside><h2>Kaun kya kar raha hai</h2><ul id="log"></ul></aside>
+<script>
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), counter = $("counter");
+const token = location.hash.slice(1);
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+
+// Pixel art: each letter is one square of the matching colour.
+const BODY = ["...HHHHHH...", "..HHHHHHHH..", "..HSSSSSSH..", "..SKSSSSKS..", "..SSSSSSSS..", "...SSSSSS...", "..CCCCCCCC..", ".CCCCCCCCCC.", ".CCCCCCCCCC.", ".SCCCCCCCCS.", "..CCCCCCCC..", "..PPPPPPPP.."];
+const LEGS = [["..PPP..PPP..", "..PPP..PPP..", "..PPP..PPP..", "..KKK..KKK.."], ["..PPP..PPP..", "..PPP..KKK..", "..KKK.......", "............"]];
+const DESK = ["....KKKKKKKK....", "....KLLLLLLK....", "....KLLLLLLK....", "....KKKKKKKK....", ".......KK.......", "WWWWWWWWWWWWWWWW", "WWWWWWWWWWWWWWWW", ".DD..........DD.", ".DD..........DD."];
+const CHARGER = [".GGGGGG.", ".GLLLLG.", ".GLLLLG.", ".GGGGGG.", ".GGGYGG.", ".GGYYGG.", ".GGYYGG.", ".GGYGGG.", "KKKKKKKK"];
+const px = (rows, colors, dy = 0) => rows.flatMap((r, y) => [...r].map((c, x) => c === "." ? "" : `<rect x="${x}" y="${y + dy}" width="1.02" height="1.02" fill="${colors[c]}"/>`)).join("");
+const svg = (w, h, inner, size = "") => `<svg viewBox="0 0 ${w} ${h}" ${size} aria-hidden="true">${inner}</svg>`;
+const pick = (list, n) => list[n % list.length];
+function sprite(id) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const colors = { K: "#1d2b2a", H: pick(["#2b1d14", "#6b3a1e", "#15161c", "#8a5a2b"], h), S: pick(["#e0a878", "#c68642", "#8d5524", "#f1c9a5"], h >>> 3), C: pick(["#c8442f", "#2f6fdb", "#7a3fa0", "#1f7a4d", "#d9772b", "#b83a72"], h >>> 6), P: pick(["#2f3b52", "#4a3b2a", "#39423f"], h >>> 9) };
+  return svg(12, 16, px(BODY, colors) + `<g class="legs1">${px(LEGS[0], colors, 12)}</g><g class="legs2">${px(LEGS[1], colors, 12)}</g>`);
+}
+const DESK_SVG = svg(16, 9, px(DESK, { K: "#1d2b2a", L: "#8fe0c8", W: "#8a5a34", D: "#5f3c20" }), 'width="96" height="54"');
+const CHARGER_SVG = svg(8, 9, px(CHARGER, { G: "#e9efe9", L: "#8fe0c8", Y: "#f2b632", K: "#1d2b2a" }), 'width="48" height="54"');
+
+let state = { agents: [], requests: [] }, shownId, selectedId;
+const nodes = new Map(), desks = new Map();
+const prop = (html, x, y) => { const p = el("div", { className: "prop", innerHTML: html }); p.style.cssText = `left:${x}px;top:${y}px;z-index:${y | 0}`; return p; };
+
+function renderStage() {
+  const live = new Set(state.agents.map((a) => a.id));
+  for (const [id, n] of nodes) if (!live.has(id)) { n.remove(); nodes.delete(id); desks.delete(id); }
+  // A desk stays with its agent, so nobody shuffles when someone else leaves.
+  for (const a of state.agents) if (!desks.has(a.id)) { const used = new Set(desks.values()); let i = 0; while (used.has(i)) i++; desks.set(a.id, i); }
+
+  const w = stage.clientWidth, cols = Math.max(2, Math.floor(w / 170)), colW = w / cols;
+  const count = Math.max(cols, ...[...desks.values()].map((i) => i + 1)), rows = Math.ceil(count / cols);
+  const idle = state.agents.filter((a) => a.status === "idle"), idleRows = Math.max(1, Math.ceil(idle.length / cols));
+  const deskTop = 40 + idleRows * 150;
+  stage.style.minHeight = `${deskTop + rows * 165 + 110}px`;
+  const h = stage.clientHeight;
+
+  stage.querySelectorAll(".prop").forEach((p) => p.remove());
+  for (let i = 0; i < idleRows * cols; i++) stage.append(prop(CHARGER_SVG, (i % cols + .5) * colW - 42, 170 + (i / cols | 0) * 150));
+  for (let i = 0; i < rows * cols; i++) stage.append(prop(DESK_SVG, (i % cols + .5) * colW, deskTop + 145 + (i / cols | 0) * 165));
+
+  const waiting = state.agents.filter((a) => a.status === "waiting");
+  for (const a of state.agents) {
+    let n = nodes.get(a.id);
+    const fresh = !n;
+    if (fresh) {
+      n = el("button", { type: "button", innerHTML: `<span class="tag"></span><span class="bubble"></span>${sprite(a.id)}` });
+      n.onclick = () => { selectedId = state.requests.find((r) => r.agentId === a.id)?.id ?? selectedId; renderCounter(); };
+      n.ontransitionend = (e) => { if (e.target === n) n.classList.remove("walking"); };
+      n.style.left = "0px"; n.style.top = `${h - 120}px`;
+      nodes.set(a.id, n); stage.append(n);
+      n.offsetWidth; // commit the doorway position so the walk-in animates
+    }
+    let x, y;
+    if (a.status === "waiting") { const i = waiting.indexOf(a); x = w * (i + 1) / (waiting.length + 1); y = h - 8; }
+    else if (a.status === "idle") { const i = idle.indexOf(a); x = (i % cols + .5) * colW + 8; y = 176 + (i / cols | 0) * 150; }
+    else { const i = desks.get(a.id); x = (i % cols + .5) * colW; y = deskTop + 110 + (i / cols | 0) * 165; }
+    const left = `${Math.round(x)}px`, top = `${Math.round(y)}px`;
+    const moving = n.style.left !== left || n.style.top !== top;
+    const walking = moving || n.classList.contains("walking");
+    n.className = `agent ${a.status}${a.sub ? " sub" : ""}${walking ? " walking" : ""}`;
+    n.disabled = a.status !== "waiting";
+    n.style.left = left; n.style.top = top; n.style.zIndex = Math.round(y);
+    n.querySelector(".bubble").textContent = a.status === "waiting" ? "! Permission chahiye" : a.status === "idle" ? "Kaam ho gaya, charge ho raha hoon" : a.doing || "Shuru kar raha hai";
+    n.querySelector(".tag").textContent = a.name;
+  }
+}
+
+function renderLog() {
+  const label = { working: "kaam kar raha hai", waiting: "aapka wait kar raha hai", idle: "free hai" };
+  const ordered = state.agents.filter((a) => !a.sub).flatMap((a) => [a, ...state.agents.filter((s) => s.sub && s.session === a.session)]);
+  const orphans = state.agents.filter((a) => !ordered.includes(a));
+  $("log").replaceChildren(...[...ordered, ...orphans].map((a) => el("li", { className: a.sub ? "sub" : "" },
+    el("strong", { textContent: a.name }), el("div", { className: "meta", textContent: `${label[a.status]}, ${a.steps} steps` }),
+    ...(a.task ? [el("p", { textContent: `Task: ${a.task}` })] : []), ...(a.doing ? [el("p", { textContent: a.doing })] : []))));
+  if (!state.agents.length) $("log").append(el("li", { textContent: "Abhi koi agent nahi hai. README ke command se Claude Code chalao aur use koi kaam do." }));
+  const n = (s) => state.agents.filter((a) => a.status === s).length;
+  $("counts").textContent = `${n("working")} kaam par, ${n("waiting")} wait mein, ${n("idle")} free`;
+  document.title = (state.requests.length ? `(${state.requests.length}) Permission chahiye - ` : "") + "Agent Playground";
+}
+
+function renderCounter() {
+  const r = state.requests.find((x) => x.id === selectedId) ?? state.requests.find((x) => x.id === shownId) ?? state.requests[0];
+  if (r ? r.id === shownId : shownId === null) return; // never rebuild under someone who is typing
+  shownId = r?.id ?? null;
+  if (!r) return counter.replaceChildren(el("h2", { textContent: "Sab theek hai" }), el("p", { textContent: "Kisi agent ko permission chahiye hogi toh woh yahan aage aakar khada ho jayega." }));
+
+  const name = state.agents.find((a) => a.id === r.agentId)?.name ?? "Agent";
+  const questions = r.tool === "AskUserQuestion" && Array.isArray(r.input.questions) ? r.input.questions : null;
+  const form = el("form");
+  const reason = el("input", { type: "text", placeholder: "Mana karne ki wajah ya naya instruction" });
+  reason.setAttribute("aria-label", reason.placeholder);
+  const no = el("button", { type: "button", className: "no", textContent: "Mana karo" });
+  const yes = el("button", { type: "submit", className: "yes", textContent: questions ? "Jawab bhejo" : "Allow karo" });
+  const error = el("p"); error.setAttribute("role", "alert");
+
+  if (questions) questions.forEach((q, i) => {
+    const type = q.multiSelect ? "checkbox" : "radio";
+    form.append(el("fieldset", {}, el("legend", { textContent: q.question }),
+      ...(q.options ?? []).map((o) => el("label", {}, el("input", { type, name: `q${i}`, value: o.label }), ` ${o.label} `, el("small", { textContent: o.description ?? "" }))),
+      el("input", { type: "text", name: `other${i}`, placeholder: "Ya apna jawab likho", ariaLabel: `${q.question} apna jawab` })));
+  });
+  else {
+    // Everything being approved is shown, flags beside the command too.
+    const { command, plan, description, ...rest } = r.input;
+    const main = command ?? plan;
+    for (const text of [main, main === undefined || Object.keys(rest).length ? JSON.stringify(rest, null, 2) : undefined])
+      if (text !== undefined) form.append(el("pre", { tabIndex: 0, textContent: text }));
+  }
+  form.append(error, el("div", { className: "actions" }, yes, no, reason));
+
+  const send = async (body) => {
+    yes.disabled = no.disabled = true;
+    try {
+      const res = await fetch(`/decide?t=${token}`, { method: "POST", body: JSON.stringify({ id: r.id, ...body }) });
+      if (!res.ok && res.status !== 409) throw new Error();
+    } catch { error.textContent = "Jawab nahi gaya. Server check karke dobara try karo."; yes.disabled = no.disabled = false; }
+  };
+  no.onclick = () => send({ allow: false, message: reason.value.trim() });
+  reason.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (reason.value.trim() && !no.disabled) no.click(); } };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (!questions) return send({ allow: true });
+    const data = new FormData(form), answers = {};
+    questions.forEach((q, i) => { const own = data.get(`other${i}`).trim(); answers[q.question] = (q.multiSelect ? [...data.getAll(`q${i}`), own].filter(Boolean).join(", ") : own || data.get(`q${i}`)) || ""; });
+    if (Object.values(answers).some((v) => !v)) return void (error.textContent = "Har sawaal ka jawab do.");
+    send({ allow: true, answers });
+  };
+  // The next request replaces this one in place: a double click must not approve it unseen.
+  yes.disabled = no.disabled = true;
+  setTimeout(() => { yes.disabled = no.disabled = false; }, 700);
+  counter.replaceChildren(el("h2", { textContent: questions ? `${name} aapse pooch raha hai` : `${name} ko permission chahiye: ${r.tool}` }), el("p", { textContent: [r.input.description, `Folder: ${r.cwd}`].filter(Boolean).join(" | ") }), form);
+}
+
+const render = () => { renderCounter(); renderLog(); renderStage(); };
+new ResizeObserver(renderStage).observe(stage);
+render();
+const events = new EventSource(`/events?t=${token}`);
+events.onopen = () => { $("offline").textContent = ""; };
+events.onerror = () => { $("offline").textContent = "Server se connection nahi hai. Terminal mein jo poora URL aaya hai (# ke saath) wahi kholo."; };
+events.onmessage = (e) => { state = JSON.parse(e.data); render(); };
+</script>
+</body>
+</html>
