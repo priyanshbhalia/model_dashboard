@@ -58,7 +58,7 @@ export const statusOf = (a: Agent) =>
 /** The whole office as one SVG document, sized to a pane `cells` wide: a wider pane gets more desks to a row. */
 export function drawOffice(all: Agent[], now: number, cells: number): { source: string; width: number; height: number } {
   const shownWidth = Math.max(240, cells * CELL_PX)
-  const cols = Math.min(6, Math.max(3, Math.floor(shownWidth / 120)))
+  const cols = Math.min(6, Math.max(2, Math.floor(shownWidth / 180)))
   const width = cols * COL_W
 
   // Who asks and who works come first when there are too many to draw.
