@@ -2,6 +2,8 @@ import type { Agent, Place } from '../types'
 
 // About how wide a character cell is in the app; the surface shrinks a picture that comes out too wide.
 const CELL_PX = 8
+/** Screen pixels to one unit of the drawing: the size of everything in it. */
+const SCALE = 1.3
 const COL_W = 120
 const ROW_H = 105
 const WALL = 40
@@ -58,8 +60,10 @@ export const statusOf = (a: Agent) =>
 /** The whole office as one SVG document, sized to a pane `cells` wide: a wider pane gets more desks to a row. */
 export function drawOffice(all: Agent[], now: number, cells: number): { source: string; width: number; height: number } {
   const shownWidth = Math.max(240, cells * CELL_PX)
-  const cols = Math.min(6, Math.max(2, Math.floor(shownWidth / 180)))
-  const width = cols * COL_W
+  // Figures keep one size in every pane; a wider pane spreads them out and seats more to a row.
+  const width = Math.round(shownWidth / SCALE)
+  const cols = Math.min(6, Math.max(1, Math.floor(width / COL_W)))
+  const colW = width / cols
 
   // Who asks and who works come first when there are too many to draw.
   const agents = (['front', 'desk', 'charger'] as const).flatMap(place => all.filter(a => a.place === place)).slice(0, MAX_DRAWN)
@@ -70,7 +74,7 @@ export function drawOffice(all: Agent[], now: number, cells: number): { source: 
   const top: Record<Place, number> = { charger: WALL, desk: deskTop, front: frontTop }
 
   const spot = (place: Place, seat: number) => {
-    const x = ((seat % cols) + 0.5) * COL_W
+    const x = ((seat % cols) + 0.5) * colW
     const y = top[place] + (Math.floor(seat / cols) + 1) * ROW_H
     return { x: place === 'charger' ? x + 12 : x, y: place === 'desk' ? y - 18 : y - 4 }
   }
