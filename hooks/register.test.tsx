@@ -17,7 +17,6 @@ const engine = (on: On) => {
   const waiting = new Map<string, (value: unknown) => void>()
   on('command.register', () => ({ value: { command: 'playground' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('agent.list', () => ({ value: [] }))
   on('ui.open', async (_, e) => {
     if (!e.wait) return { value: { isPlaced: true } }
     const value = await new Promise(resolve => waiting.set(e.id, resolve))
@@ -29,9 +28,10 @@ const engine = (on: On) => {
     return { value: undefined }
   })
   on('classic.PermissionRequest', () => ({}))
-  on('classic.PostToolUse', () => ({}))
-  on('classic.Stop', () => ({}))
-  on('classic.UserPromptSubmit', () => ({}))
+  on('session.state', (_, e) => ({ status: e.status }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('tool.check', () => ({ decision: 'ask' }))
+  on('agent.spawn', () => ({ model: 'm', agentId: 'a1' }))
   return waiting
 }
 
@@ -77,25 +77,36 @@ test('allow, deny with a reason, and an answer reach the agent', async ($, on) =
   await ui.unmount()
 })
 
-test('an answer in the chat clears the request, another tool does not', async ($, on) => {
+test('an answer in the chat clears the request, a new message does not', async ($, on) => {
   mock.clock(on)
   const waiting = engine(on)
   await $.session.start({ cwd: '/work/shop', surface: 'desktop', isInteractive: true })
   const asked = $.classic.PermissionRequest(request('Bash', { command: 'ls' }))
   await opened(waiting)
-  const ui = await $.ui.mount(pane('agent-playground'))
-  expect(await ui.find({ type: 'Text', text: /shop: Permission chahiye/ })).toBeDefined()
-
-  const done = (command: string) =>
-    $.classic.PostToolUse({ ...base, tool_name: 'Bash', tool_input: { command }, tool_response: {}, tool_use_id: 'u' })
-  await done('pwd')
-  await $.classic.UserPromptSubmit({ ...base, prompt: 'aur yeh bhi karo' })
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await $.turn.start({ text: 'aur yeh bhi karo', turnId: 't2' })
   expect(waiting.size).toBe(1)
-  await done('ls')
+
+  await $.session.state({ status: 'busy' })
   expect(waiting.size).toBe(0)
   expect((await asked).decision).toBeUndefined()
+})
 
-  await $.classic.Stop({ ...base, stop_hook_active: false })
-  expect(await ui.find({ type: 'Text', text: /shop: Free/ })).toBeDefined()
+test('where the permission event is withheld, the asking subagent still walks to the line', async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  await $.session.start({ cwd: '/work/shop', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(pane('agent-playground'))
+  await $.agent.spawn({ prompt: 'p', description: 'Files dekho', subagentType: 'Explore', tool_use_id: 't', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm', background: false, fork: false })
+  await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'u', agentId: 'a1' })
+  expect(await ui.find({ type: 'Text', text: /Explore: Bash: ls/ })).toBeDefined()
+
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  expect(await ui.find({ type: 'Text', text: /Explore: Permission chahiye/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /shop: Permission/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /Claude ke dialog/ })).toBeDefined()
+
+  await $.session.state({ status: 'busy' })
+  expect(await ui.find({ type: 'Text', text: /Permission chahiye/ })).toBeUndefined()
   await ui.unmount()
 })

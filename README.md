@@ -15,6 +15,7 @@ User scope chuno, phir har naye session mein pane apne aap khulega. Desktop app 
 - Pane band ho gaya ho toh `/playground`.
 - Claude ka apna permission dialog bhi chalta hai. Jahan pehle jawab doge wahi lagega.
 - Pane sirf apne session ke agents (main aur subagents) dikhata hai.
+- **Team/Enterprise account:** Claude personal mods ko permission ke faisle se door rakhta hai. Wahan agent Permission Line par aata hai, par jawab chat ke dialog se dena hota hai (panel mein buttons nahi aate).
 - Terminal mein picture ki jagah list dikhti hai.
 
 ## Browser mein (saare local sessions ek saath)

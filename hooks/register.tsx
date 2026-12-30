@@ -10,8 +10,8 @@ const MAIN = 'main'
 // A next request can appear where the last button was: a double click must not approve it unseen.
 const SETTLE_MS = 700
 
-const office = atom({ plugin: 'agent-playground', key: 'office' } as const, { agents: [], asks: [], answeredAt: 0 } as Office, {
-  shape: 'office-1',
+const office = atom({ plugin: 'agent-playground', key: 'office' } as const, { agents: [], asks: [], answeredAt: 0, lastAsker: MAIN, waiting: null } as Office, {
+  shape: 'office-2',
 })
 
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? 'agent'
@@ -23,40 +23,33 @@ const describe = (tool: string, input: unknown) => {
   return (what ? `${tool}: ${String(what)}` : tool).slice(0, 200)
 }
 
-/** Changes one agent, adding it on first sight, and walks it to where it now belongs. */
-const change = async ($: EngineInterface, id: string, patch: Partial<Agent>, edit: (o: Office) => Office = o => o) => {
+/** Edits the office, then walks every agent to where it now belongs. */
+const edit = async ($: EngineInterface, fn: (o: Office, now: number) => Office) => {
   const now = await $.clock.now()
   await update($, office, before => {
-    const o = edit(before)
-    let old = o.agents.find(a => a.id === id)
-    if (!old) {
-      let slot = 0
-      while (o.agents.some(a => a.slot === slot)) slot++
-      old = { id, name: id === MAIN ? 'Claude' : 'subagent', task: '', doing: '', isWorking: true, slot, place: 'desk', from: 'door', movedAt: now }
+    const o = fn(before, now)
+    return {
+      ...o,
+      agents: o.agents.map(a => {
+        const isAsking = o.waiting === a.id || o.asks.some(ask => ask.agentId === a.id)
+        const place: Place = isAsking ? 'front' : a.isWorking ? 'desk' : 'charger'
+        return place === a.place ? a : { ...a, place, from: a.place, movedAt: now }
+      }),
     }
-    const next = { ...old, ...patch }
-    const place: Place = o.asks.some(a => a.agentId === id) ? 'front' : next.isWorking ? 'desk' : 'charger'
-    if (place !== next.place) Object.assign(next, { place, from: old.from === 'door' && old.movedAt === now ? 'door' : old.place, movedAt: now })
-    return { ...o, agents: [...o.agents.filter(a => a.id !== id), next].sort((a, b) => a.slot - b.slot) }
   })
 }
 
-/** Drops requests that were settled elsewhere (Claude's own dialog, an interrupt) and closes their panes. */
-const settle = async ($: EngineInterface, id: string, patch: Partial<Agent>, isSettled: (a: Ask) => boolean = () => true) => {
-  const gone = (await read($, office)).asks.filter(a => a.agentId === id && isSettled(a))
-  await change($, id, patch, o => ({ ...o, asks: o.asks.filter(a => !gone.some(g => g.id === a.id)) }))
-  for (const ask of gone) await $.ui.close({ id: ask.id })
-}
+const change = ($: EngineInterface, id: string, patch: Partial<Agent>) =>
+  edit($, o => ({ ...o, agents: o.agents.map(a => (a.id === id ? { ...a, ...patch } : a)) }))
 
-const finish = ($: EngineInterface, e: { agent_id?: string; tool_name: string; tool_input: unknown }) => {
-  const input = JSON.stringify(e.tool_input)
-  return settle(
-    $,
-    e.agent_id ?? MAIN,
-    { doing: '' },
-    a => a.tool === e.tool_name && (a.tool === 'AskUserQuestion' || JSON.stringify(a.input) === input),
-  )
-}
+const join = ($: EngineInterface, id: string, name: string, task: string, isWorking: boolean) =>
+  edit($, (o, now) => {
+    if (o.agents.some(a => a.id === id)) return o
+    let slot = 0
+    while (o.agents.some(a => a.slot === slot)) slot++
+    const agent: Agent = { id, name, task, doing: '', isWorking, slot, place: isWorking ? 'desk' : 'charger', from: 'door', movedAt: now }
+    return { ...o, agents: [...o.agents, agent].sort((a, b) => a.slot - b.slot) }
+  })
 
 type Question = { question: string; multiSelect?: boolean; options?: { label: string; description?: string }[] }
 
@@ -64,8 +57,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'playground', description: 'Agent Playground pane kholo' })
     // Nobody waits on requests from before a reload any more.
-    await update($, office, o => ({ ...o, asks: [] }))
-    await change($, MAIN, { name: baseName(e.cwd), isWorking: false })
+    await edit($, o => ({ ...o, asks: [], waiting: null }))
+    await join($, MAIN, baseName(e.cwd), '', false)
     void $.ui.open({ id: PANE, title: TITLE })
     return next(e)
   })
@@ -75,51 +68,51 @@ export const register: Register = on => {
     return { text: 'Agent Playground khul gaya.' }
   })
 
-  on('classic.UserPromptSubmit', async ($, e, next) => {
-    // A background agent's report starts a turn too, and is no new task. Open requests stay: a message can arrive mid-turn.
-    const task = e.source === 'system' || e.prompt.startsWith('<task-notification>') ? {} : { task: e.prompt.slice(0, 300) }
-    await change($, MAIN, { ...task, doing: '', isWorking: true })
+  on('turn.start', async ($, e, next) => {
+    if (!e.agentId) {
+      // A background agent's report starts a turn too, and is no new task.
+      const isTask = e.text && !e.text.startsWith('<task-notification>')
+      await change($, MAIN, { ...(isTask ? { task: e.text.slice(0, 300) } : {}), doing: '', isWorking: true })
+    }
     return next(e)
   })
-  on('classic.Stop', async ($, e, next) => {
-    await settle($, MAIN, { doing: (e.last_assistant_message ?? '').slice(0, 300), isWorking: false })
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId) await edit($, o => ({ ...o, agents: o.agents.filter(a => a.id !== e.agentId) }))
+    else await change($, MAIN, { doing: e.answer.slice(0, 300), isWorking: false })
     return next(e)
   })
-  on('classic.Interrupt', async ($, e, next) => {
-    await settle($, MAIN, { doing: 'Roka gaya', isWorking: false })
-    return next(e)
-  })
-
-  on('classic.SubagentStart', async ($, e, next) => {
-    const task = (await $.agent.list()).find(a => a.id === e.agent_id)?.description ?? ''
-    await change($, e.agent_id, { name: e.agent_type || 'subagent', task })
-    return next(e)
-  })
-  on('classic.SubagentStop', async ($, e, next) => {
-    await settle($, e.agent_id, {})
-    await update($, office, o => ({ ...o, agents: o.agents.filter(a => a.id !== e.agent_id) }))
-    return next(e)
+  on('agent.spawn', async ($, e, next) => {
+    const started = await next(e)
+    if (started.agentId) await join($, started.agentId, e.subagentType || 'subagent', e.description ?? '', true)
+    return started
   })
 
   // Only watches: the verdict is always the one beneath.
   on('tool.check', async ($, e, next) => {
-    if (e.tool_use_id) await change($, e.agentId ?? MAIN, { doing: describe(e.tool, e.input), isWorking: true })
-    return next(e)
+    const verdict = await next(e)
+    if (e.tool_use_id) {
+      const id = e.agentId ?? MAIN
+      await change($, id, { doing: describe(e.tool, e.input), isWorking: true })
+      if (verdict.decision === 'ask') await edit($, o => ({ ...o, lastAsker: id }))
+    }
+    return verdict
   })
-  // shortcut: a command allowed in Claude's own dialog stays at the line until it finishes, fix if an event for that answer appears.
-  on('classic.PostToolUse', async ($, e, next) => {
-    await finish($, e)
-    return next(e)
-  })
-  on('classic.PostToolUseFailure', async ($, e, next) => {
-    await finish($, e)
-    return next(e)
-  })
-  on('classic.PermissionDenied', async ($, e, next) => {
-    await finish($, e)
+
+  // shortcut: Claude says that it waits, not for whom, so of several waiting at once only the last asker walks up.
+  on('session.state', async ($, e, next) => {
+    const isAsking = e.waitingFor === 'permission prompt' || e.waitingFor === 'input needed'
+    const settled = e.status === 'waiting' ? [] : (await read($, office)).asks
+    await edit($, o => ({
+      ...o,
+      waiting: isAsking ? (o.agents.some(a => a.id === o.lastAsker) ? o.lastAsker : MAIN) : null,
+      asks: o.asks.filter(a => !settled.some(s => s.id === a.id)),
+    }))
+    // Answered in Claude's own dialog, or stopped: nothing is left to press here.
+    for (const ask of settled) await $.ui.close({ id: ask.id })
     return next(e)
   })
 
+  // On a Team or Enterprise account Claude keeps this event from a personal mod: there the chat's dialog alone answers.
   on('classic.PermissionRequest', async ($, e, next) => {
     const agentId = e.agent_id ?? MAIN
     const ask: Ask = {
@@ -130,13 +123,12 @@ export const register: Register = on => {
       cwd: e.cwd,
       at: await $.clock.now(),
     }
-    await change($, agentId, {}, o => ({ ...o, asks: [...o.asks, ask] }))
+    await edit($, o => ({ ...o, asks: [...o.asks, ask] }))
     const closed: UiOpenResult = await $.ui.open({ id: ask.id, title: 'Permission chahiye', wait: true })
     const decision = closed.isPlaced ? (closed.value as PermissionRequestDecision | undefined) : undefined
     // Closed without an answer: Claude's own dialog is still up, so the agent keeps standing at the line.
     if (!decision) return next(e)
-    const now = await $.clock.now()
-    await change($, agentId, {}, o => ({ ...o, answeredAt: now, asks: o.asks.filter(a => a.id !== ask.id) }))
+    await edit($, (o, now) => ({ ...o, waiting: null, answeredAt: now, asks: o.asks.filter(a => a.id !== ask.id) }))
     return { decision }
   })
 
@@ -157,6 +149,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" gap={1}>
           {scene}
+          {o.waiting && o.asks.length === 0 ? <Text bold color="warning">Jawab chat mein Claude ke dialog se do.</Text> : null}
           {o.agents.map(a => (
             <Box flexDirection="column">
               <Text bold color={a.place === 'front' ? 'warning' : undefined}>{`${a.name}: ${statusOf(a)}`}</Text>

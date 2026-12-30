@@ -23,7 +23,15 @@ export type Ask = {
   at: number
 }
 
-export type Office = { agents: Agent[]; asks: Ask[]; answeredAt: number }
+export type Office = {
+  agents: Agent[]
+  asks: Ask[]
+  answeredAt: number
+  /** Whose call last needed a decision. */
+  lastAsker: string
+  /** Who stands at the line while Claude's own dialog is up. */
+  waiting: string | null
+}
 
 declare module 'claude-code' {
   interface PluginState {
