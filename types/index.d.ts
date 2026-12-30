@@ -6,7 +6,11 @@ export type Agent = {
   task: string
   doing: string
   isWorking: boolean
-  /** Its column and row in the office, kept while it lives. */
+  /** Another Claude session of the person's, by its page on claude.ai. */
+  url?: string
+  /** Another session that stopped to ask the person something. */
+  isBlocked?: boolean
+  /** Its rank in the office, kept while it lives. */
   slot: number
   place: Place
   from: Place | 'door'
@@ -31,6 +35,8 @@ export type Office = {
   lastAsker: string
   /** Who stands at the line while Claude's own dialog is up. */
   waiting: string | null
+  /** Why the person's other sessions could not be read, if so. */
+  othersError: string | null
 }
 
 declare module 'claude-code' {

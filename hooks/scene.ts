@@ -46,30 +46,32 @@ const cut = (s: string, n: number) => {
   return chars.length > n ? `${chars.slice(0, n - 1).join('')}…` : s
 }
 
-const line = (text: string, y: number, paper: string, ink: string) => {
+const line = (text: string, x: number, y: number, paper: string, ink: string) => {
   const shown = cut(text, 20)
   const w = [...shown].length * 5.3 + 10
-  return `<rect x="${-w / 2}" y="${y}" width="${w}" height="14" fill="${paper}"/><text x="0" y="${y + 10}" text-anchor="middle" font-family="monospace" font-size="8.5" fill="${ink}">${xml(shown)}</text>`
+  return `<rect x="${x - w / 2}" y="${y}" width="${w}" height="14" fill="${paper}"/><text x="${x}" y="${y + 10}" text-anchor="middle" font-family="monospace" font-size="8.5" fill="${ink}">${xml(shown)}</text>`
 }
 
 export const statusOf = (a: Agent) =>
-  a.place === 'front' ? 'Permission chahiye!' : a.isWorking ? a.doing || 'Soch raha hai' : 'Free, charge ho raha'
+  a.place === 'front' ? (a.isBlocked ? 'Jawab chahiye!' : 'Permission chahiye!') : a.isWorking ? a.doing || 'Kaam chal raha hai' : 'Free hai'
 
 /** The whole office as one SVG document, sized to a pane `cells` wide: a wider pane gets more desks to a row. */
 export function drawOffice(all: Agent[], now: number, cells: number): { source: string; width: number; height: number } {
   const shownWidth = Math.max(240, cells * CELL_PX)
   const cols = Math.min(6, Math.max(3, Math.floor(shownWidth / 120)))
-  const agents = all.filter(a => a.slot < MAX_DRAWN)
-  const rows = Math.floor(Math.max(0, ...agents.map(a => a.slot)) / cols) + 1
   const width = cols * COL_W
-  const frontTop = WALL + rows * ROW_H * 2
-  const height = frontTop + rows * ROW_H + 6
 
-  const band: Record<Place, number> = { charger: 0, desk: 1, front: 2 }
-  const spot = (place: Agent['from'], slot: number) => {
-    const x = ((slot % cols) + 0.5) * COL_W
-    if (place === 'door') return { x, y: height + 60 }
-    const y = WALL + band[place] * rows * ROW_H + (Math.floor(slot / cols) + 1) * ROW_H
+  // Who asks and who works come first when there are too many to draw.
+  const agents = (['front', 'desk', 'charger'] as const).flatMap(place => all.filter(a => a.place === place)).slice(0, MAX_DRAWN)
+  const rowsOf = (place: Place) => Math.max(1, Math.ceil(agents.filter(a => a.place === place).length / cols))
+  const deskTop = WALL + rowsOf('charger') * ROW_H
+  const frontTop = deskTop + rowsOf('desk') * ROW_H
+  const height = frontTop + rowsOf('front') * ROW_H + 6
+  const top: Record<Place, number> = { charger: WALL, desk: deskTop, front: frontTop }
+
+  const spot = (place: Place, seat: number) => {
+    const x = ((seat % cols) + 0.5) * COL_W
+    const y = top[place] + (Math.floor(seat / cols) + 1) * ROW_H
     return { x: place === 'charger' ? x + 12 : x, y: place === 'desk' ? y - 18 : y - 4 }
   }
 
@@ -80,15 +82,17 @@ export function drawOffice(all: Agent[], now: number, cells: number): { source: 
 
   // Drawn back to front, so a desk covers the legs of whoever sits behind it.
   const layers: { y: number; svg: string }[] = []
-  for (let slot = 0; slot < rows * cols; slot++) {
-    const c = spot('charger', slot)
+  for (let seat = 0; seat < rowsOf('charger') * cols; seat++) {
+    const c = spot('charger', seat)
     layers.push({ y: c.y - 3, svg: `<g transform="translate(${c.x - 54} ${c.y - 38})">${pixels(CHARGER, { G: '#e9efe9', L: '#8fe0c8', Y: '#f2b632', K: '#1d2b2a' }, 4)}</g>` })
-    const d = spot('desk', slot)
+  }
+  for (let seat = 0; seat < rowsOf('desk') * cols; seat++) {
+    const d = spot('desk', seat)
     layers.push({ y: d.y + 1, svg: `<g transform="translate(${d.x - 32} ${d.y - 17})">${pixels(DESK, { K: '#1d2b2a', L: '#8fe0c8', W: '#8a5a34', D: '#5f3c20' }, 4)}</g>` })
   }
   for (const a of agents) {
-    const to = spot(a.place, a.slot)
-    const from = spot(a.from, a.slot)
+    const to = spot(a.place, agents.filter(b => b.place === a.place).indexOf(a))
+    const from = a.from === 'door' ? { x: to.x, y: height + 60 } : { x: to.x, y: spot(a.from, 0).y }
     const gone = Math.max(0, now - a.movedAt)
     const isWalking = gone < WALK_MS && a.from !== a.place
     const colors = colorsOf(a.id)
@@ -99,10 +103,12 @@ export function drawOffice(all: Agent[], now: number, cells: number): { source: 
       ? `<animateTransform attributeName="transform" type="translate" from="${from.x} ${from.y}" to="${to.x} ${to.y}" begin="-${gone / 1000}s" dur="${WALK_MS / 1000}s"/>`
       : ''
     const isAsking = a.place === 'front'
+    // Beside a charger the figure stands off centre; its label stays inside the column.
+    const labelX = a.place === 'charger' ? -12 : 0
     const mood = isAsking ? 'hop' : a.place === 'desk' ? 'type' : ''
     layers.push({
       y: to.y,
-      svg: `<g transform="translate(${to.x} ${to.y})">${walk}<g class="${mood}"><g transform="translate(-18 -48)">${pixels(BODY, colors, 3)}${legs}</g></g>${line(a.name, -82, '#1d2b2a', '#fff8e7')}${line(statusOf(a), -68, isAsking ? '#f2b632' : '#fff8e7', '#1d2b2a')}</g>`,
+      svg: `<g transform="translate(${to.x} ${to.y})">${walk}<g class="${mood}"><g transform="translate(-18 -48)">${pixels(BODY, colors, 3)}${legs}</g></g>${line(a.name, labelX, -82, '#1d2b2a', '#fff8e7')}${line(statusOf(a), labelX, -68, isAsking ? '#f2b632' : '#fff8e7', '#1d2b2a')}</g>`,
     })
   }
 

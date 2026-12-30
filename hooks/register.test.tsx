@@ -12,6 +12,19 @@ const pane = (requestId: string) =>
 
 const base = { session_id: 's', transcript_path: '/t', cwd: '/work/shop' }
 
+const row = (id: string, title: string, bucket: string, more = {}) =>
+  ({ id, title, session_status: 'SESSION_STATUS_IDLE', status_bucket: `SESSION_STATUS_BUCKET_${bucket}`, updated_at: '1970-01-01T00:00:00Z', ...more })
+const LIST = `<other-session nonce="1">\n${JSON.stringify({
+  ccr: {
+    data: [
+      row('me', 'Khud', 'WORKING'),
+      row('s1', 'Tara', 'WORKING', { task_summary: 'Trend dekh rahi' }),
+      row('s2', 'Dev', 'BLOCKED', { post_turn_summary: { needs_action: 'Voice key do' } }),
+      row('s3', 'Purana', 'COMPLETED', { session_status: 'SESSION_STATUS_ARCHIVED' }),
+    ],
+  },
+})}\n</other-session>`
+
 /** Stands for the engine: a pane opened with `wait` resolves when it is closed. */
 const engine = (on: On) => {
   const waiting = new Map<string, (value: unknown) => void>()
@@ -27,6 +40,8 @@ const engine = (on: On) => {
     waiting.delete(e.id)
     return { value: undefined }
   })
+  on('ui.panes', () => ({ value: [{ id: 'agent-playground', title: 'x', isShown: true, isFocused: false, isPlaced: true }] }))
+  on('mcp.call', (_, e) => ({ value: { isError: false, content: [{ type: 'text', text: e.tool === 'get_session' ? '{"ccr":{"id":"me"}}' : LIST }] } }))
   on('classic.PermissionRequest', () => ({}))
   on('session.state', (_, e) => ({ status: e.status }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -110,5 +125,18 @@ test('where the permission event is withheld, the asking subagent still walks to
 
   await $.session.state({ status: 'busy' })
   expect(await ui.find({ type: 'Text', text: /Permission chahiye/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('other sessions work or wait in the same office', async ($, on) => {
+  const clock = mock.clock(on)
+  engine(on)
+  await $.session.start({ cwd: '/work/shop', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(pane('agent-playground'))
+  await clock.advance(1500)
+  expect(await ui.find({ type: 'Text', text: /Tara: Trend dekh rahi/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Dev: Jawab chahiye/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Voice key do/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Khud|Purana/ })).toBeUndefined()
   await ui.unmount()
 })

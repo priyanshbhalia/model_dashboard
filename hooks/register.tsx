@@ -3,15 +3,17 @@ import type { EngineInterface, PermissionRequestDecision, Register, UiOpenResult
 
 import type { Agent, Ask, Office, Place } from '../types'
 import { drawOffice, statusOf } from './scene'
+import { otherSessions, ownId } from './sessions'
 
 const PANE = 'agent-playground'
 const TITLE = 'Agent Playground'
 const MAIN = 'main'
 // A next request can appear where the last button was: a double click must not approve it unseen.
 const SETTLE_MS = 700
+const POLL_MS = 15_000
 
-const office = atom({ plugin: 'agent-playground', key: 'office' } as const, { agents: [], asks: [], answeredAt: 0, lastAsker: MAIN, waiting: null } as Office, {
-  shape: 'office-2',
+const office = atom({ plugin: 'agent-playground', key: 'office' } as const, { agents: [], asks: [], answeredAt: 0, lastAsker: MAIN, waiting: null, othersError: null } as Office, {
+  shape: 'office-3',
 })
 
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? 'agent'
@@ -31,7 +33,7 @@ const edit = async ($: EngineInterface, fn: (o: Office, now: number) => Office) 
     return {
       ...o,
       agents: o.agents.map(a => {
-        const isAsking = o.waiting === a.id || o.asks.some(ask => ask.agentId === a.id)
+        const isAsking = a.isBlocked || o.waiting === a.id || o.asks.some(ask => ask.agentId === a.id)
         const place: Place = isAsking ? 'front' : a.isWorking ? 'desk' : 'charger'
         return place === a.place ? a : { ...a, place, from: a.place, movedAt: now }
       }),
@@ -42,14 +44,28 @@ const edit = async ($: EngineInterface, fn: (o: Office, now: number) => Office) 
 const change = ($: EngineInterface, id: string, patch: Partial<Agent>) =>
   edit($, o => ({ ...o, agents: o.agents.map(a => (a.id === id ? { ...a, ...patch } : a)) }))
 
-const join = ($: EngineInterface, id: string, name: string, task: string, isWorking: boolean) =>
-  edit($, (o, now) => {
-    if (o.agents.some(a => a.id === id)) return o
-    let slot = 0
-    while (o.agents.some(a => a.slot === slot)) slot++
-    const agent: Agent = { id, name, task, doing: '', isWorking, slot, place: isWorking ? 'desk' : 'charger', from: 'door', movedAt: now }
-    return { ...o, agents: [...o.agents, agent].sort((a, b) => a.slot - b.slot) }
+type Newcomer = Pick<Agent, 'id' | 'name' | 'isWorking'> & Partial<Agent>
+
+const seat = (agents: Agent[], who: Newcomer, now: number): Agent[] => {
+  if (agents.some(a => a.id === who.id)) return agents
+  let slot = 0
+  while (agents.some(a => a.slot === slot)) slot++
+  const place: Place = who.isBlocked ? 'front' : who.isWorking ? 'desk' : 'charger'
+  return [...agents, { task: '', doing: '', ...who, slot, place, from: 'door' as const, movedAt: now }].sort((a, b) => a.slot - b.slot)
+}
+
+const join = ($: EngineInterface, who: Newcomer) => edit($, (o, now) => ({ ...o, agents: seat(o.agents, who, now) }))
+
+/** Brings the office in line with the person's other sessions. */
+const syncOthers = async ($: EngineInterface, own: string | undefined) => {
+  const others = await otherSessions($, own, await $.clock.now())
+  await edit($, (o, now) => {
+    const known = o.agents
+      .filter(a => !a.url || others.some(s => s.id === a.id))
+      .map(a => ({ ...a, ...others.find(s => s.id === a.id) }))
+    return { ...o, othersError: null, agents: others.reduce((agents, s) => seat(agents, s, now), known) }
   })
+}
 
 type Question = { question: string; multiSelect?: boolean; options?: { label: string; description?: string }[] }
 
@@ -58,8 +74,22 @@ export const register: Register = on => {
     await $.command.register({ name: 'playground', description: 'Agent Playground pane kholo' })
     // Nobody waits on requests from before a reload any more.
     await edit($, o => ({ ...o, asks: [], waiting: null }))
-    await join($, MAIN, baseName(e.cwd), '', false)
+    await join($, { id: MAIN, name: baseName(e.cwd), isWorking: false })
     void $.ui.open({ id: PANE, title: TITLE })
+
+    let own: string | undefined
+    const poll = async () => {
+      // Nobody is looking: ask nothing.
+      if (!(await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)) return
+      try {
+        own ??= await ownId($)
+        await syncOthers($, own)
+      } catch (error) {
+        await edit($, o => ({ ...o, othersError: String(error).slice(0, 200) }))
+      }
+    }
+    $.clock.after(1000, () => void poll())
+    $.clock.every(POLL_MS, () => void poll())
     return next(e)
   })
 
@@ -83,7 +113,7 @@ export const register: Register = on => {
   })
   on('agent.spawn', async ($, e, next) => {
     const started = await next(e)
-    if (started.agentId) await join($, started.agentId, e.subagentType || 'subagent', e.description ?? '', true)
+    if (started.agentId) await join($, { id: started.agentId, name: e.subagentType || 'subagent', task: e.description ?? '', isWorking: true })
     return started
   })
 
@@ -136,7 +166,7 @@ export const register: Register = on => {
     const o = await read($, office)
     const ask = o.asks.find(a => a.id === e.requestId)
     if (!ask && e.requestId !== PANE) return next(e)
-    const { Box, Text, Button, Input, Code } = $.ui.resolve(e)
+    const { Box, Text, Button, Input, Code, Link } = $.ui.resolve(e)
     const now = await $.clock.now()
 
     let scene = null
@@ -150,11 +180,13 @@ export const register: Register = on => {
         <Box flexDirection="column" gap={1}>
           {scene}
           {o.waiting && o.asks.length === 0 ? <Text bold color="warning">Jawab chat mein Claude ke dialog se do.</Text> : null}
-          {o.agents.map(a => (
+          {o.othersError ? <Text dimColor>{`Baaki sessions nahi dikh rahe: ${o.othersError}`}</Text> : null}
+          {(['front', 'desk', 'charger'] as const).flatMap(place => o.agents.filter(a => a.place === place)).map(a => (
             <Box flexDirection="column">
               <Text bold color={a.place === 'front' ? 'warning' : undefined}>{`${a.name}: ${statusOf(a)}`}</Text>
               {a.task && <Text maxLines={2}>{`Task: ${a.task}`}</Text>}
               {!a.isWorking && a.doing && <Text dimColor maxLines={3}>{a.doing}</Text>}
+              {a.url && a.place !== 'charger' && <Link href={a.url} label="Yeh session kholo" />}
             </Box>
           ))}
         </Box>
