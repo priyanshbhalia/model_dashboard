@@ -97,6 +97,8 @@ test('where the permission event is withheld, the asking subagent still walks to
   engine(on)
   await $.session.start({ cwd: '/work/shop', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount(pane('agent-playground'))
+  // Without a size of its own the app draws the picture tiny.
+  expect((await ui.find({ type: 'Svg' }))?.props.width).toBe(400)
   await $.agent.spawn({ prompt: 'p', description: 'Files dekho', subagentType: 'Explore', tool_use_id: 't', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm', background: false, fork: false })
   await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'u', agentId: 'a1' })
   expect(await ui.find({ type: 'Text', text: /Explore: Bash: ls/ })).toBeDefined()

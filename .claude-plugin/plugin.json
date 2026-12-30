@@ -1,6 +1,6 @@
 {
   "name": "agent-playground",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Ek pixel-art office pane: saare agents kaam karte dikhte hain, aur jisko permission chahiye woh aage aakar khada ho jata hai.",
   "types": "./types/index.d.ts"
 }

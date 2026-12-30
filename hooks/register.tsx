@@ -78,7 +78,7 @@ export const register: Register = on => {
   })
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) await edit($, o => ({ ...o, agents: o.agents.filter(a => a.id !== e.agentId) }))
-    else await change($, MAIN, { doing: e.answer.slice(0, 300), isWorking: false })
+    else await change($, MAIN, { doing: e.answer.replace(/[*`#]/g, '').slice(0, 300), isWorking: false })
     return next(e)
   })
   on('agent.spawn', async ($, e, next) => {
@@ -142,7 +142,7 @@ export const register: Register = on => {
     let scene = null
     if (e.surface !== 'terminal') {
       const { Svg } = $.ui.resolve(e)
-      scene = <Svg source={drawOffice(o.agents, now)} alt={`Office: ${o.agents.map(a => `${a.name}, ${statusOf(a)}`).join('; ')}`} isInteractive />
+      scene = <Svg {...drawOffice(o.agents, now, e.props.bodyColumns)} alt={`Office: ${o.agents.map(a => `${a.name}, ${statusOf(a)}`).join('; ')}`} isInteractive />
     }
 
     if (!ask)

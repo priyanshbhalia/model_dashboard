@@ -1,6 +1,7 @@
 import type { Agent, Place } from '../types'
 
-const COLS = 3
+// About how wide a character cell is in the app; the surface shrinks a picture that comes out too wide.
+const CELL_PX = 8
 const COL_W = 120
 const ROW_H = 105
 const WALL = 40
@@ -54,19 +55,21 @@ const line = (text: string, y: number, paper: string, ink: string) => {
 export const statusOf = (a: Agent) =>
   a.place === 'front' ? 'Permission chahiye!' : a.isWorking ? a.doing || 'Soch raha hai' : 'Free, charge ho raha'
 
-/** The whole office as one SVG document. */
-export function drawOffice(all: Agent[], now: number): string {
+/** The whole office as one SVG document, sized to a pane `cells` wide: a wider pane gets more desks to a row. */
+export function drawOffice(all: Agent[], now: number, cells: number): { source: string; width: number; height: number } {
+  const shownWidth = Math.max(240, cells * CELL_PX)
+  const cols = Math.min(6, Math.max(3, Math.floor(shownWidth / 120)))
   const agents = all.filter(a => a.slot < MAX_DRAWN)
-  const rows = Math.floor(Math.max(0, ...agents.map(a => a.slot)) / COLS) + 1
-  const width = COLS * COL_W
+  const rows = Math.floor(Math.max(0, ...agents.map(a => a.slot)) / cols) + 1
+  const width = cols * COL_W
   const frontTop = WALL + rows * ROW_H * 2
   const height = frontTop + rows * ROW_H + 6
 
   const band: Record<Place, number> = { charger: 0, desk: 1, front: 2 }
   const spot = (place: Agent['from'], slot: number) => {
-    const x = ((slot % COLS) + 0.5) * COL_W
+    const x = ((slot % cols) + 0.5) * COL_W
     if (place === 'door') return { x, y: height + 60 }
-    const y = WALL + band[place] * rows * ROW_H + (Math.floor(slot / COLS) + 1) * ROW_H
+    const y = WALL + band[place] * rows * ROW_H + (Math.floor(slot / cols) + 1) * ROW_H
     return { x: place === 'charger' ? x + 12 : x, y: place === 'desk' ? y - 18 : y - 4 }
   }
 
@@ -77,7 +80,7 @@ export function drawOffice(all: Agent[], now: number): string {
 
   // Drawn back to front, so a desk covers the legs of whoever sits behind it.
   const layers: { y: number; svg: string }[] = []
-  for (let slot = 0; slot < rows * COLS; slot++) {
+  for (let slot = 0; slot < rows * cols; slot++) {
     const c = spot('charger', slot)
     layers.push({ y: c.y - 3, svg: `<g transform="translate(${c.x - 54} ${c.y - 38})">${pixels(CHARGER, { G: '#e9efe9', L: '#8fe0c8', Y: '#f2b632', K: '#1d2b2a' }, 4)}</g>` })
     const d = spot('desk', slot)
@@ -103,8 +106,9 @@ export function drawOffice(all: Agent[], now: number): string {
     })
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" shape-rendering="crispEdges"><style>.type{animation:t .5s steps(2) infinite}.hop{animation:h .8s ease-out infinite}@keyframes t{50%{transform:translateY(2px)}}@keyframes h{30%{transform:translateY(-6px)}60%{transform:none}}@media (prefers-reduced-motion:reduce){.type,.hop{animation:none}}</style><rect width="${width}" height="${height}" fill="#d9c39a"/>${floor}<rect width="${width}" height="${WALL}" fill="#24524e"/><rect y="${WALL - 5}" width="${width}" height="5" fill="#183c39"/><rect y="${frontTop}" width="${width}" height="${height - frontTop}" fill="#e8a92e" opacity="0.3"/><path d="M0 ${frontTop}H${width}" stroke="#f2b632" stroke-width="3" stroke-dasharray="9 5"/><text x="6" y="${frontTop + 13}" font-family="monospace" font-size="8" font-weight="700" fill="#1d2b2a">PERMISSION LINE</text>${layers
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges"><style>.type{animation:t .5s steps(2) infinite}.hop{animation:h .8s ease-out infinite}@keyframes t{50%{transform:translateY(2px)}}@keyframes h{30%{transform:translateY(-6px)}60%{transform:none}}@media (prefers-reduced-motion:reduce){.type,.hop{animation:none}}</style><rect width="${width}" height="${height}" fill="#d9c39a"/>${floor}<rect width="${width}" height="${WALL}" fill="#24524e"/><rect y="${WALL - 5}" width="${width}" height="5" fill="#183c39"/><rect y="${frontTop}" width="${width}" height="${height - frontTop}" fill="#e8a92e" opacity="0.3"/><path d="M0 ${frontTop}H${width}" stroke="#f2b632" stroke-width="3" stroke-dasharray="9 5"/><text x="6" y="${frontTop + 13}" font-family="monospace" font-size="8" font-weight="700" fill="#1d2b2a">PERMISSION LINE</text>${layers
     .sort((a, b) => a.y - b.y)
     .map(l => l.svg)
     .join('')}</svg>`
+  return { source, width: Math.round(shownWidth), height: Math.round((shownWidth * height) / width) }
 }
